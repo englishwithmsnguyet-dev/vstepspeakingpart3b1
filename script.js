@@ -5777,6 +5777,8 @@ function initAuth() {
             userAvatar.innerHTML = '<i class="fa-solid fa-chalkboard-user"></i>';
         }
         if (userProfile) userProfile.classList.remove('hidden');
+        applySp3b1AccessControl();
+        refreshRemoteSp3b1Unlock();
 
         showToast(`Chào mừng ${finalName} - Lớp ${finalClass} đến với bài học Speaking Part 03! 🚀`);
         if (window.confetti) {
@@ -5808,6 +5810,88 @@ function initAuth() {
         };
     }
 }
+
+const ALL_SP3B1_GROUPS = ['group-benefits', 'group-drawbacks', 'group-causes', 'group-ways', 'group-qualities', 'group-factors'];
+
+function _getCachedSp3b1Groups(cls) {
+    try {
+        const raw = JSON.parse(localStorage.getItem('vstep_remote_unlock_speakingpart3b1_v1') || 'null');
+        if (raw && raw.classCode === String(cls || '').toUpperCase().trim() && raw.cfg && Array.isArray(raw.cfg.groups)) return raw.cfg.groups;
+    } catch (_) {}
+    return null;
+}
+
+function getAllowedSp3b1Groups() {
+    const classCode = String((state.student && state.student.classCode) || '').toUpperCase().trim();
+    const isTeacher = !!(state.student && state.student.isTeacher);
+    if (isTeacher) return ALL_SP3B1_GROUPS;
+    const remoteG = _getCachedSp3b1Groups(classCode);
+    if (Array.isArray(remoteG)) return remoteG;
+    if (classCode === 'CB219' || classCode === 'CB220') return ['group-benefits'];
+    return ALL_SP3B1_GROUPS;
+}
+
+function isSp3b1GroupUnlocked(targetId) {
+    if (!ALL_SP3B1_GROUPS.includes(targetId)) return true;
+    return getAllowedSp3b1Groups().includes(targetId);
+}
+
+function applySp3b1AccessControl() {
+    const allowed = new Set(getAllowedSp3b1Groups());
+    document.querySelectorAll('.nav-item[data-target]').forEach(item => {
+        const target = item.getAttribute('data-target');
+        if (!ALL_SP3B1_GROUPS.includes(target)) return;
+        const oldPill = item.querySelector('.lock-pill');
+        if (oldPill) oldPill.remove();
+        const badge = item.querySelector('.nav-count-badge');
+        if (allowed.has(target)) {
+            item.classList.remove('locked');
+            item.removeAttribute('title');
+            if (badge) badge.style.display = '';
+        } else {
+            item.classList.add('locked');
+            item.setAttribute('title', 'Nhóm đề này chưa được Miss Nguyệt mở cho lớp của bạn');
+            if (badge) badge.style.display = 'none';
+            const link = item.querySelector('a');
+            if (link) {
+                const pill = document.createElement('span');
+                pill.className = 'lock-pill';
+                pill.innerHTML = '<i class="fa-solid fa-lock"></i>';
+                link.appendChild(pill);
+            }
+        }
+    });
+    document.querySelectorAll('.pd-group-card').forEach(card => {
+        const m = String(card.getAttribute('onclick') || '').match(/switchTab\('([^']+)'\)/);
+        if (!m || !ALL_SP3B1_GROUPS.includes(m[1])) return;
+        card.classList.toggle('locked', !allowed.has(m[1]));
+    });
+}
+
+async function refreshRemoteSp3b1Unlock() {
+    if (window._sp3b1UnlockInFlight) return;
+    let sso = null;
+    try { sso = JSON.parse(localStorage.getItem('vstep_elearning_sso_v1') || 'null'); } catch (_) {}
+    if (!sso || sso.isTeacher || sso.isDemo || !sso.classCode || !sso.classPassword || !sso.studentName || !sso.email) return;
+    const cls = String(sso.classCode).toUpperCase().trim();
+    const apiUrl = 'https://script.google.com/macros/s/AKfycbyV8efK2p2EuHl24OVW3njDJfAl12OOsArvvxgXVX0du1aM1_EbmtkUrkac9d9uZLmL/exec';
+    window._sp3b1UnlockInFlight = true;
+    try {
+        const resp = await fetch(`${apiUrl}?action=student_profile&classCode=${encodeURIComponent(sso.classCode)}&classPassword=${encodeURIComponent(sso.classPassword)}&studentName=${encodeURIComponent(sso.studentName)}&email=${encodeURIComponent(sso.email)}&_t=${Date.now()}`, { cache: 'no-store' });
+        const res = await resp.json();
+        const rec = res && res.ok && Array.isArray(res.assignments) && res.assignments.find(a => a && a.siteId === '__UNLOCK_CFG__' && a.siteName === 'speakingpart3b1');
+        if (rec && rec.instructions) {
+            const cfg = JSON.parse(rec.instructions);
+            if (cfg && Array.isArray(cfg.groups)) {
+                const prev = JSON.stringify(_getCachedSp3b1Groups(cls));
+                localStorage.setItem('vstep_remote_unlock_speakingpart3b1_v1', JSON.stringify({ classCode: cls, cfg, updatedAt: Date.now() }));
+                if (prev !== JSON.stringify(cfg.groups)) applySp3b1AccessControl();
+            }
+        }
+    } catch (_) {} finally { window._sp3b1UnlockInFlight = false; }
+}
+setTimeout(refreshRemoteSp3b1Unlock, 800);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshRemoteSp3b1Unlock(); });
 
 // Theme
 function initTheme() {
@@ -5875,6 +5959,10 @@ function initNavigation() {
     const backdrop = document.getElementById('sidebar-backdrop');
 
     window.switchTab = function(targetId) {
+        if (!isSp3b1GroupUnlocked(targetId)) {
+            showToast('🔒 Nhóm đề này hiện chưa được Miss Nguyệt mở cho lớp của bạn!');
+            return;
+        }
         navItems.forEach(i => {
             if (i.getAttribute('data-target') === targetId) {
                 i.classList.add('active');
