@@ -5779,6 +5779,9 @@ function initAuth() {
         if (userProfile) userProfile.classList.remove('hidden');
         applySp3b1AccessControl();
         refreshRemoteSp3b1Unlock();
+        if (window.VstepGrammarChecker && typeof window.VstepGrammarChecker.refreshAll === 'function') {
+            window.VstepGrammarChecker.refreshAll();
+        }
 
         showToast(`Chào mừng ${finalName} - Lớp ${finalClass} đến với bài học Speaking Part 03! 🚀`);
         if (window.confetti) {
